@@ -291,9 +291,11 @@ func (g *OpenAPIv3Generator) buildQueryParamsV3(field *protogen.Field) []*v3.Par
 
 // depths are used to keep track of how many times a message's fields has been seen
 func (g *OpenAPIv3Generator) _buildQueryParamsV3(field *protogen.Field, depths map[string]int) []*v3.ParameterOrReference {
+
 	parameters := []*v3.ParameterOrReference{}
 
 	queryFieldName := g.reflect.formatFieldName(field.Desc)
+
 	fieldDescription := g.filterCommentString(field.Comments.Leading)
 
 	if field.Desc.IsMap() {
@@ -397,6 +399,7 @@ func (g *OpenAPIv3Generator) _buildQueryParamsV3(field *protogen.Field, depths m
 		// Sub messages are allowed, even circular, as long as the final type is a primitive.
 		// Go through each of the sub message fields
 		for _, subField := range field.Message.Fields {
+
 			subFieldFullName := string(subField.Desc.FullName())
 			seen, ok := depths[subFieldFullName]
 			if !ok {
@@ -413,13 +416,14 @@ func (g *OpenAPIv3Generator) _buildQueryParamsV3(field *protogen.Field, depths m
 						if proto.HasExtension(subField.Desc.Options(), v3.E_Property) {
 							extProperty := proto.GetExtension(subField.Desc.Options(), v3.E_Property)
 							if extProperty != nil {
-								if param, ok := param.Parameter.Schema.Oneof.(*v3.SchemaOrReference_Schema); ok {
-									proto.Merge(param.Schema, extProperty.(*v3.Schema))
+								if paramSchema, ok := param.Parameter.Schema.Oneof.(*v3.SchemaOrReference_Schema); ok {
+									proto.Merge(paramSchema.Schema, extProperty.(*v3.Schema))
 								}
 							}
 						}
 
 						param.Parameter.Name = queryFieldName + "." + param.Parameter.Name
+
 						parameters = append(parameters, subParam)
 					}
 				}
@@ -427,21 +431,32 @@ func (g *OpenAPIv3Generator) _buildQueryParamsV3(field *protogen.Field, depths m
 		}
 
 	} else if field.Desc.Kind() != protoreflect.GroupKind {
+
 		// schemaOrReferenceForField also handles array types
 		fieldSchema := g.reflect.schemaOrReferenceForField(field.Desc)
 
-		parameters = append(parameters,
-			&v3.ParameterOrReference{
-				Oneof: &v3.ParameterOrReference_Parameter{
-					Parameter: &v3.Parameter{
-						Name:        queryFieldName,
-						In:          "query",
-						Description: fieldDescription,
-						Required:    false,
-						Schema:      fieldSchema,
-					},
+		if proto.HasExtension(field.Desc.Options(), v3.E_Property) {
+			extProperty := proto.GetExtension(field.Desc.Options(), v3.E_Property)
+			if extProperty != nil {
+				if paramSchema, ok := fieldSchema.Oneof.(*v3.SchemaOrReference_Schema); ok {
+					proto.Merge(paramSchema.Schema, extProperty.(*v3.Schema))
+				}
+			}
+		}
+
+		parameter := &v3.ParameterOrReference{
+			Oneof: &v3.ParameterOrReference_Parameter{
+				Parameter: &v3.Parameter{
+					Name:        queryFieldName,
+					In:          "query",
+					Description: fieldDescription,
+					Required:    false,
+					Schema:      fieldSchema,
 				},
-			})
+			},
+		}
+
+		parameters = append(parameters, parameter)
 	}
 
 	return parameters
