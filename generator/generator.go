@@ -262,6 +262,22 @@ func (g *OpenAPIv3Generator) findField(name string, inMessage *protogen.Message)
 	return nil
 }
 
+// findFieldByPath resolves a dotted field path, which is how a nested path
+// parameter such as `{foo.code}` in an AIP-134 update binding names its field.
+// findField itself stays single-level: it also backs the path parameter's name,
+// which must keep the dotted spelling.
+func (g *OpenAPIv3Generator) findFieldByPath(path string, inMessage *protogen.Message) *protogen.Field {
+	head, rest, nested := strings.Cut(path, ".")
+	field := g.findField(head, inMessage)
+	if !nested {
+		return field
+	}
+	if field == nil || field.Message == nil {
+		return nil
+	}
+	return g.findFieldByPath(rest, field.Message)
+}
+
 func (g *OpenAPIv3Generator) findAndFormatFieldName(name string, inMessage *protogen.Message) string {
 	field := g.findField(name, inMessage)
 	if field != nil {
@@ -495,10 +511,22 @@ func (g *OpenAPIv3Generator) buildOperationV3(
 			var fieldSchema *v3.SchemaOrReference
 
 			var fieldDescription string
-			field := g.findField(pathParameter, inputMessage)
+			field := g.findFieldByPath(pathParameter, inputMessage)
 			if field != nil {
 				fieldSchema = g.reflect.schemaOrReferenceForField(field.Desc)
 				fieldDescription = g.filterCommentString(field.Comments.Leading)
+
+				// A path parameter carries its field's `Property` annotations too,
+				// the same way a query parameter does. Without this the example,
+				// format and constraints declared on the field are dropped.
+				if proto.HasExtension(field.Desc.Options(), v3.E_Property) {
+					extProperty := proto.GetExtension(field.Desc.Options(), v3.E_Property)
+					if extProperty != nil {
+						if paramSchema, ok := fieldSchema.Oneof.(*v3.SchemaOrReference_Schema); ok {
+							proto.Merge(paramSchema.Schema, extProperty.(*v3.Schema))
+						}
+					}
+				}
 			} else {
 				// If field does not exist, it is safe to set it to string, as it is ignored downstream
 				fieldSchema = &v3.SchemaOrReference{
